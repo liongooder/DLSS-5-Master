@@ -17,7 +17,7 @@ public sealed class Components
     /// <summary>OptiScaler builds offered in the app: updated ones first, then the built-in list.</summary>
     public static List<OptiBuild> AllOptiBuilds => Updates.OptiBuilds().Concat(OptiBuilds).ToList();
 
-    internal const string BundledOptiVersion = "0.9.96";
+    internal const string BundledOptiVersion = "0.10.17";
     internal const string BundledOptiBuildId = BundledOptiVersion + "-shyvortex";
     internal const string FeederLiveOptiLibrarySha256 = "936a1f03ce549d72b887d2a4487702299686c03e08ba08f28eaf802a6476e2c9";
     internal static readonly OptiBuild FeederLiveOptiScaler =
@@ -25,13 +25,13 @@ public sealed class Components
             "https://github.com/jlrouzies-fr/OptiScaler-DLSSNR-PreSR-Multipass/releases/download/v0.8.93/OptiScaler-NR-v0.8.93.zip",
             "8003065d88813b342049b869e8c894f8771c58f3d1a630ddf42fabd5c9d2f5fc", null, null, false, true, WholeBackend: true);
     internal static readonly IReadOnlyList<string> PreviousOptiBuildIds =
-        ["0.9.96", "0.9.95-shyvortex", "0.9.95", "0.9.91-shyvortex", "0.9.91", "0.9.90-shyvortex"];
+        ["0.10.17", "0.9.96-shyvortex", "0.9.96", "0.9.95-shyvortex", "0.9.95", "0.9.91-shyvortex", "0.9.91", "0.9.90-shyvortex"];
 
     public static readonly OptiBuild[] OptiBuilds =
     {
         new(BundledOptiBuildId, "OptiScaler NR " + BundledOptiVersion + " (recommended)",
             "https://github.com/ShyVortex/OptiScaler-NR-PreSR-MFG/releases/download/v" + BundledOptiVersion + "/OptiScaler-NR-v" + BundledOptiVersion + ".zip",
-            "bc100c6e7092d569da7117e1861ed13024e4aa975a6134f0c39588975cb16381", null, null, false, true, WholeBackend: true),
+            "da5a3da938c70ba4b2e28bab231535ebdc0e48da65b0a1b1c3c6e171e2dabffd", null, null, false, true, WholeBackend: true),
         new("0.8.3-rtx40-mfg", "OptiScaler NR 0.8.3 · RTX 40 MFG (older)",
             "https://github.com/wilsjo2/OptiScaler-DLSSNR-PreSR-Multipass/releases/download/v0.8.3/OptiScaler-NR-v0.8.3-rtx40-mfg.zip",
             "aac7ea64d80604a5b79f686043ba28fbefefaf98818e861a377b78122cb24448", null, null, false, true),
@@ -50,9 +50,9 @@ public sealed class Components
     };
 
     public const string MfgAddon = "renodx-mfgunlock.addon64";
-    public const string MfgVersion = "1.12.0";
+    public const string MfgVersion = "2.1.1";
     public const string MfgUrl = "https://github.com/mavismmg/MFGAdaUnlock-RenoDx/releases/download/" + MfgVersion + "/" + MfgAddon;
-    public const string MfgSha256 = "f7cc86a84c05436409a1b7a59499ffb9d8d5cec51ed6fe0e8bb4e55885e62ebf";
+    public const string MfgSha256 = "a1dcce16fad1a1abab30256109b55304cda0eb1ea44b5a898078b321814f3dc4";
 
     public static readonly string[] OptiLibraries =
     {
@@ -72,14 +72,11 @@ public sealed class Components
          "9851d9fb959076d94f9877d34dc7cee82ce6591ce0df9a54f9d2a92ccaaa6b9a",
          "renodx-dlss.addon64", "dd5ed7ba6773a6168390f3a53e757f09b563ecdf1a9f4fcdec6dd3129d93bace", "renodx-dlss-SF-26.1025.0009");
 
-    private const string FeederUrl = "https://github.com/jlrouzies-fr/DLSS5-Feeder/releases/download/v2.0.0/DLSS5-Feeder-2.0.0.zip";
-    private const string FeederSha = "fa41fe2c5d3da803688775b802dc373a922daab0e721c8154a17066fcdd62584";
-    private const string FeederFolder = "DLSS5-Feeder-2.0.0";
 
-    public const string UpliftVersion = "2.0.0";
+    public const string UpliftVersion = "2.1.0";
     private const string UpliftZip = "GITC-Uplift-" + UpliftVersion + ".zip";
     private const string UpliftUrl = "https://github.com/ghostinthecamera/GITC-Uplift/releases/download/v" + UpliftVersion + "/" + UpliftZip;
-    private const string UpliftSha256 = "1eac38a62339e993cc98fd4f4773dd8a327b098b47c4d21fc070a9d3d6aac255";
+    private const string UpliftSha256 = "f10f4a6d5f6c1b41b19971172d5b69d26cad5ad70afa1e2c2d433097672d73e9";
     private static readonly string[] UpliftFiles =
     {
         "Addons/gitc-uplift.addon64",
@@ -165,7 +162,11 @@ public sealed class Components
 
     // ------------------------------------------------------------------ NVIDIA runtime
     private const string NeuralRuntimeFile = "nvngx_dlssnr.dll";
-    private const string NvidiaNeuralRuntimePath = "payload/nvidia-neural/" + NeuralRuntimeFile;
+    // The NVIDIA-signed model is not bundled: Settings downloads it on request, for GeForce RTX 50-series systems.
+    private const string NvidiaNeuralZipUrl = "https://github.com/RankFTW/rhi-repo/releases/download/dlssnr-310.9.16-nvidia/nvngx_dlssnr_310.9.16-nvidia.zip";
+    private const string NvidiaNeuralZipSha256 = "5277355f0578d36f2a25413d8c7ff4c6f9966cea5bad714305f23b20173e09f6";
+    internal const string NvidiaNeuralVersion = "310.9.16.0";
+    internal static string NvidiaNeuralRuntimePath => Path.Combine(AppPaths.Components, "nvidia-neural", NeuralRuntimeFile);
     private const string NvidiaNeuralRuntimeSha256 = "2bc19bc09a7b89dd44f73e2ac0108fcc586e2154bdd0830f242f4f040e28789f";
 
     internal static bool IsBundledNvidiaModel(string path)
@@ -178,6 +179,42 @@ public sealed class Components
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
     }
 
+
+    public static bool NvidiaModelDownloaded => IsBundledNvidiaModel(NvidiaNeuralRuntimePath);
+
+    /// <summary>Downloads the NVIDIA-signed model once, verified against its pinned SHA-256 digests.</summary>
+    public static async Task DownloadNvidiaModelAsync(IProgress<string>? p, CancellationToken ct)
+    {
+        var target = NvidiaNeuralRuntimePath;
+        if (await Task.Run(() => IsBundledNvidiaModel(target), ct)) return;
+        var folder = Path.GetDirectoryName(target)!;
+        var zip = Path.Combine(folder, "nvngx_dlssnr-nvidia.zip");
+        var part = target + ".part";
+        try
+        {
+            await DownloadVerifiedAsync(NvidiaNeuralZipUrl, NvidiaNeuralZipSha256, zip, p, ct);
+            p?.Report("Checking the NVIDIA signed model…");
+            await Task.Run(() =>
+            {
+                using var archive = ZipFile.OpenRead(zip);
+                var entry = archive.Entries.FirstOrDefault(e => e.Name.Equals(NeuralRuntimeFile, StringComparison.OrdinalIgnoreCase))
+                            ?? throw new InstallException($"The NVIDIA model download does not contain {NeuralRuntimeFile}.");
+                entry.ExtractToFile(part, true);
+                if (!IsBundledNvidiaModel(part))
+                    throw new InstallException("The NVIDIA signed model failed its SHA-256 check. Nothing was changed.");
+                File.Move(part, target, true);
+            }, ct);
+        }
+        catch (InvalidDataException)
+        {
+            throw new InstallException("The NVIDIA model download is damaged. Try again.");
+        }
+        finally
+        {
+            TryDelete(part);
+            TryDelete(zip);
+        }
+    }
 
     public string? RuntimeDir
     {
@@ -224,10 +261,9 @@ public sealed class Components
         preferNeuralModel = preference is NeuralModelChoice.Nvidia or NeuralModelChoice.Community;
         if (NeuralRuntimeSelection.Resolve(preference) == NeuralModelChoice.Nvidia)
         {
-            var signed = ComponentHealth.IncludedFile(NvidiaNeuralRuntimePath);
-            if (IsBundledNvidiaModel(signed))
+            if (NvidiaModelDownloaded)
             {
-                map[NeuralRuntimeFile] = signed;
+                map[NeuralRuntimeFile] = NvidiaNeuralRuntimePath;
                 preferNeuralModel = true;
             }
             else if (preference == NeuralModelChoice.Nvidia)
@@ -248,11 +284,11 @@ public sealed class Components
             var preference = _settings.NeuralModel;
             if (NeuralRuntimeSelection.Resolve(preference) != NeuralModelChoice.Nvidia)
                 return "Selected model: Community.";
-            if (IsBundledNvidiaModel(ComponentHealth.IncludedFile(NvidiaNeuralRuntimePath)))
+            if (NvidiaModelDownloaded)
                 return "Selected model: NVIDIA signed (RTX 50 series).";
             return preference == NeuralModelChoice.Nvidia
-                ? "NVIDIA signed model is missing or changed. Repair the included files."
-                : "NVIDIA signed model is unavailable. Automatic selected Community.";
+                ? "The NVIDIA signed model is not downloaded yet. Select Download."
+                : "Selected model: Community. The NVIDIA signed model for RTX 50 series is an optional download.";
         }
     }
 
@@ -378,67 +414,48 @@ public sealed class Components
 
     public sealed record FeederPayload(string Addon64, string Addon32, string Host64, string ShaderRoot, string? Verifier)
     {
-        public string? InGameControls { get; init; }
+        public bool RequiresPinnedRenoDx { get; init; }
         public string? DesktopPanel { get; init; }
         public string? LiveOptiScalerLibrary { get; init; }
     }
 
-    internal bool UseFeederLiveControls => _settings.FeederLiveControls;
-
-    public async Task<FeederPayload> FeederAsync(IProgress<string>? p, CancellationToken ct, bool requireDlss5NrBridge = false)
+    public Task<FeederPayload> FeederAsync(IProgress<string>? p, CancellationToken ct, bool requireDlss5NrBridge = false)
     {
-        // The older Feeder ZIPs can still feed DLAA but do not recognize the DLSS5 NR add-on.
-        // Use the qualified bundle for this backend so a previous ZIP selection cannot mask it.
+        ct.ThrowIfCancellationRequested();
+        // DLSS5 NR uses its qualified Feeder bridge because the RenoDX build does not recognize that backend.
         if (requireDlss5NrBridge)
         {
-            if (IncludedFeeder() is { } qualified) return qualified;
+            if (IncludedFeeder() is { } qualified) return Task.FromResult(qualified);
             if (_settings.FeederFolder is { Length: > 0 } folder &&
                 FeederZipImport.ReadSelection(folder).Payload is { } imported &&
-                HashMatches(imported.Addon64, FeederHashes["dlss5-feed.addon64"]))
-                return imported;
+                ComponentHealth.Groups.Single(group => group.Id == "feeder").Files.Any(pin =>
+                    pin.RelativePath == "payload/feeder/dlss5-feed.addon64" && HashMatches(imported.Addon64, pin.Sha256)))
+                return Task.FromResult(imported);
             throw new InstallException("DLSS5 NR requires the compatible Feeder bundle. Repair the DLSS 5 Master installation or import the matching Feeder ZIP.");
         }
         if (_settings.FeederFolder is { Length: > 0 } selected)
-            return FeederZipImport.ReadSelection(selected).Payload
-                   ?? throw new InstallException("The selected DLSS5 Feeder ZIP is no longer available. Choose the ZIP again or select Use original in Settings.");
-        if (Updates.ActivePath("feeder") is { } updated && FindFeederAny(updated) is { } fromUpdate) return fromUpdate;
-        if (IncludedOriginalFeeder() is { } local) return local;
-        var dir = Path.Combine(AppPaths.Components, FeederFolder);
-        if (FindFeeder(dir, out _) is { } cached) return cached;
-
-        var zip = Path.Combine(AppPaths.Components, FeederFolder + ".zip");
-        await DownloadVerifiedAsync(FeederUrl, FeederSha, zip, p, ct);
-        p?.Report("Extracting DLSS5-Feeder…");
-        await Task.Run(() =>
         {
-            if (Directory.Exists(dir)) Directory.Delete(dir, true);
-            ZipFile.ExtractToDirectory(zip, dir);
-        }, ct);
-        return FindFeeder(dir, out var why)
-               ?? throw new InstallException($"The DLSS5-Feeder package is incomplete: {why}. Nothing was installed.");
+            var imported = FeederZipImport.ReadSelection(selected).Payload
+                ?? throw new InstallException("The selected DLSS5 Feeder ZIP is no longer available. Choose the ZIP again or select Use bundled in Settings.");
+            return Task.FromResult(imported);
+        }
+        if (Updates.ActivePath("feeder") is { } updated && FindFeederAny(updated) is { } fromUpdate)
+            return Task.FromResult(fromUpdate);
+        var upstream = IncludedUpstreamFeeder()
+            ?? throw new InstallException("Reinstall DLSS 5 Master to restore the bundled Feeder and its shaders.");
+        return Task.FromResult(upstream);
     }
 
-    internal const string FeederControlPanel = "dlss5-feed-controls.addon64";
-
-    internal static FeederPayload FeederWithLiveControls()
-    {
-        var original = IncludedOriginalFeeder()
-            ?? throw new InstallException("Repair DLSS 5 Master to restore the included Feeder.");
-        const string panel = "payload/feeder/controls/" + FeederControlPanel;
-        if (!ComponentHealth.Groups.Single(group => group.Id == "feeder").Files.Any(pin => pin.RelativePath == panel))
-            throw new InstallException("The Feeder live controls are missing from this installer.");
-        return original with { InGameControls = ComponentHealth.IncludedFile(panel) };
-    }
-
-    private static FeederPayload? IncludedOriginalFeeder()
+    /// <summary>The unmodified upstream release binaries, with the shaders they share with the included set.</summary>
+    private static FeederPayload? IncludedUpstreamFeeder()
     {
         if (IncludedFeeder() is not { } local) return null;
-        const string original = "payload/feeder-original/";
+        const string upstream = "payload/feeder-original/";
         return local with
         {
-            Addon64 = ComponentHealth.IncludedFile(original + "dlss5-feed.addon64"),
-            Addon32 = ComponentHealth.IncludedFile(original + "dlss5-feed.addon32"),
-            Host64 = ComponentHealth.IncludedFile(original + "dlss5-feed-host64.exe"),
+            Addon64 = ComponentHealth.IncludedFile(upstream + "dlss5-feed.addon64"),
+            Addon32 = ComponentHealth.IncludedFile(upstream + "dlss5-feed.addon32"),
+            Host64 = ComponentHealth.IncludedFile(upstream + "dlss5-feed-host64.exe"),
         };
     }
 
@@ -449,31 +466,25 @@ public sealed class Components
             ? FindFeederAny(ComponentHealth.IncludedDirectory("feeder", "payload/feeder")) : null;
     }
 
-    /// <summary>A complete, hash-verified Feeder payload under <paramref name="root"/>, or null with the reason.</summary>
-    /// <summary>A complete Feeder payload without the pinned-hash requirement (for a verified update package).</summary>
-    public static FeederPayload? FindFeederAny(string root) => FindFeeder(root, out _, pinned: false);
-
-    private static FeederPayload? FindFeeder(string root, out string why, bool pinned = true)
+    /// <summary>Finds the required files in an already verified update, bundle, or imported package.</summary>
+    public static FeederPayload? FindFeederAny(string root)
     {
-        why = "folder not found";
         if (!Directory.Exists(root)) return null;
         List<string> files;
         try { files = Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories).ToList(); }
-        catch (Exception e) { why = e.Message; return null; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException) { return null; }
 
         var picked = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var (name, sha) in FeederHashes)
+        foreach (var name in FeederHashes.Keys)
         {
-            var hit = files.FirstOrDefault(f => Path.GetFileName(f).Equals(name, StringComparison.OrdinalIgnoreCase) && (!pinned || HashMatches(f, sha)));
-            if (hit is null) { why = $"{name} is missing or does not match its pinned SHA-256"; return null; }
+            var hit = files.FirstOrDefault(f => Path.GetFileName(f).Equals(name, StringComparison.OrdinalIgnoreCase));
+            if (hit is null) return null;
             picked[name] = hit;
         }
         var shaders = Path.GetDirectoryName(picked["DLSS5_Feed.fx"])!;
-        var missing = new[] { "vort_Motion.fx", "ReShade.fxh" }.Where(n => !File.Exists(Path.Combine(shaders, n))).ToList();
-        if (missing.Count > 0) { why = $"the shader folder {shaders} lacks {string.Join(" and ", missing)}"; return null; }
+        if (!File.Exists(Path.Combine(shaders, "vort_Motion.fx")) || !File.Exists(Path.Combine(shaders, "ReShade.fxh"))) return null;
         var shaderRoot = Path.GetDirectoryName(shaders)!;
         var verifier = files.FirstOrDefault(f => Path.GetFileName(f).Equals("Verify-DLSS5Feeder.ps1", StringComparison.OrdinalIgnoreCase));
-        why = "";
         return new FeederPayload(picked["dlss5-feed.addon64"], picked["dlss5-feed.addon32"], picked["dlss5-feed-host64.exe"], shaderRoot, verifier);
     }
 

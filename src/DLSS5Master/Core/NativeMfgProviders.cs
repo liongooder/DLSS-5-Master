@@ -95,7 +95,7 @@ public sealed class NativeMfgProviders : IDisposable
                 stage.Entries.Add(new(file.Rel, copy, selected));
                 log($"MFG disk-selected candidate: target={file.Rel}; version={selected.Version}; SHA256={selected.Sha256}; source={selected.Path}. Active loaded provider and native acceptance are not yet observed.");
             }
-            if (stage.Entries.Count == 0) throw new InstallException("No native 64-bit DLSS-G provider targets were captured before reinstall.");
+            if (stage.Entries.Count == 0) log("MFG: this game has no 64-bit DLSS Frame Generation file; none is replaced.");
             return stage;
         }
         catch { stage.Dispose(); throw; }

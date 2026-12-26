@@ -303,7 +303,7 @@ public static class BulkSetup
         var key = Installers.MenuKeys.FirstOrDefault(k => string.Equals(k.Code, wantedKey, StringComparison.OrdinalIgnoreCase)).Code
                   ?? Installers.MenuKeys[0].Code;
         var proxy = string.Equals(m?.ReShadeHook, "d3d11.dll", StringComparison.OrdinalIgnoreCase) ? "d3d11.dll" : "dxgi.dll";
-        bool mfg = (o.Route == Route.MfgOnly || (reshade && (m is not null ? m.MfgUnlock is not null : o.Mfg))) && Installers.MfgUnavailable(api, bits, scan.HasFrameGen) is null;
+        bool mfg = (o.Route == Route.MfgOnly || (reshade && (m is not null ? m.MfgUnlock is not null : o.Mfg))) && scan.HasFrameGen && Installers.MfgUnavailable(api, bits, scan.HasFrameGen) is null;
         var req = new InstallRequest
         {
             GameDir = scan.Dir, ExePath = exe.Path, Api = api, Bitness = bits, Route = o.Route,

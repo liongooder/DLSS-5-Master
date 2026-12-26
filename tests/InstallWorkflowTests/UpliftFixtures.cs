@@ -2,16 +2,16 @@ using DLSS5Master.Core;
 
 internal static class UpliftFixtures
 {
-    private const string ArchiveSha = "1eac38a62339e993cc98fd4f4773dd8a327b098b47c4d21fc070a9d3d6aac255";
-    private const string Addon64Sha = "fa18fbbc2f67e31cde2d25b585b78c9d8359566eb916ea44e02fa54277eb40c2";
-    private const string Addon32Sha = "baec0d6d78a0503ff0bb175f4bd2b1a1fb443887bdd7758115a3b261b5396a71";
-    private const string HelperSha = "9c593aefee8db43f6d1d971666a1eb3564eed59d1c9b0cdfbc6d1b671de697f6";
+    private const string ArchiveSha = "f10f4a6d5f6c1b41b19971172d5b69d26cad5ad70afa1e2c2d433097672d73e9";
+    private const string Addon64Sha = "c8e0dc29acf9165e47f4e94a7bdb2ef8ede78bab11a11d8b0ded2e81c29507eb";
+    private const string Addon32Sha = "df17d51445aec1eb49a625f34467988ad2fc6937f74e32a77424a09da915e445";
+    private const string HelperSha = "95709062c8d34477c66c54018117d79291e2629fffdb6482a094a4baf14f1847";
     private const string ShaderSha = "488512e79ab257b67499bba4351815ccf92f3eef257a39a67cddc9a43c8c7e43";
     private const string MaskSha = "98c3bfb871d67a6d1ec3a492305b21b45ef46a1667b87060de1823e36bc0c2d2";
 
     internal static async Task Run(string root, Action<string, bool> check)
     {
-        var archive = Path.Combine(AppContext.BaseDirectory, "payload", "gitc-uplift", "GITC-Uplift-2.0.0.zip");
+        var archive = Path.Combine(AppContext.BaseDirectory, "payload", "gitc-uplift", "GITC-Uplift-2.1.0.zip");
         if (!HasSha(archive, ArchiveSha))
         {
             check("GITC Uplift workflow uses the byte-exact bundled release", false);

@@ -19,7 +19,7 @@ internal static class FeederRendererFixtures
         foreach (var name in new[] { "nvngx_dlss.dll", "nvngx_dlssnr.dll" }) File.Copy(dll, Path.Combine(runtime, name));
         var components = new Components(new AppSettings
         {
-            RuntimeFolder = runtime, ReShadeSource = VulkanNrFixtures.BundledReShadeFolder, FeederLiveControls = false,
+            RuntimeFolder = runtime, ReShadeSource = VulkanNrFixtures.BundledReShadeFolder,
         });
         var updates = Updates.State.Active;
         updates.TryGetValue("feeder", out var previousFeeder);
@@ -58,7 +58,7 @@ internal static class FeederRendererFixtures
         var folder = FeederZipImport.Prepare(archive, imports, bundled);
         var settings = new AppSettings
         {
-            FeederFolder = folder, RuntimeFolder = runtime, ReShadeSource = VulkanNrFixtures.BundledReShadeFolder, FeederLiveControls = false,
+            FeederFolder = folder, RuntimeFolder = runtime, ReShadeSource = VulkanNrFixtures.BundledReShadeFolder,
         };
         var components = new Components(settings);
         var imported = await components.FeederAsync(null, CancellationToken.None);
@@ -114,10 +114,17 @@ internal static class FeederRendererFixtures
         File.WriteAllText(Path.Combine(game, "ReShade.ini"), "[Personal]\nValue=Keep\n");
         File.WriteAllText(Path.Combine(game, "ReShadePreset.ini"), "Techniques=Keep@User.fx\nTechniquesSorting=Keep@User.fx\n");
         const string panelName = "dlss5-feed-panel.exe";
+        const string retiredPanelName = "dlss5-feed-controls.addon64";
+        var retiredPanelPath = Path.Combine(game, retiredPanelName);
         var panelPath = Path.Combine(game, panelName);
         var expectedPanel = selected?.DesktopPanel;
         if (expectedPanel is not null && bits == 64)
             File.WriteAllText(panelPath, "previous desktop companion for restore");
+        if (selected is not null && expectedPanel is null)
+        {
+            File.WriteAllText(retiredPanelPath, "previous in-game companion for restore");
+            File.WriteAllText(Path.Combine(game, "dlss5-feed.cfg"), "panel_key=0\nlive_panel_key=119\n");
+        }
         var layer = Directory.CreateDirectory(Path.Combine(root, id + "-layer")).FullName;
         var manifests = api == RenderApi.Vulkan ? new[] { VulkanNrFixtures.StageLayer(layer, exe, bits) } : Array.Empty<string>();
         var layerBefore = VulkanNrFixtures.FileHashes(layer);
@@ -150,6 +157,8 @@ internal static class FeederRendererFixtures
                               : preview.Copies.Any(copy => copy.RelativePath == proxy)));
         if (selected is not null)
         {
+            check($"{id} preview leaves panel ownership with the selected ZIP",
+                preview!.Copies.All(copy => copy.RelativePath != retiredPanelName));
             var panelCopies = preview!.Copies.Where(copy => copy.RelativePath == panelName).ToList();
             check($"{id} preview includes the selected panel only when supplied",
                 expectedPanel is null ? panelCopies.Count == 0
@@ -179,6 +188,14 @@ internal static class FeederRendererFixtures
         }
         if (selected is not null)
         {
+            check($"{id} installs without the retired companion",
+                !File.Exists(retiredPanelPath));
+            if (expectedPanel is null)
+            {
+                var feederConfig = Ini.ReadText(Path.Combine(game, "dlss5-feed.cfg"));
+                check($"{id} migrates the retired companion shortcut into the Feeder",
+                    Ini.Get(feederConfig, "", "panel_key") == "119" && Ini.Get(feederConfig, "", "live_panel_key") is null);
+            }
             var addon = Path.Combine(game, $"dlss5-feed.addon{bits}");
             check($"{id} installs the exact selected add-on and keeps its x64 companion beside it",
                 Components.Sha256(addon) == Components.Sha256(bits == 64 ? selected.Addon64 : selected.Addon32)

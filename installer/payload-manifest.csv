@@ -1,5 +1,4 @@
 dest,source,sha256
-nvidia-neural\nvngx_dlssnr.dll,https://github.com/NVIDIAGameWorks/rtx-remix/releases/download/remix-1.6.1/rtx-remix-for-x64-games-release-remix-1.6.1.zip,2bc19bc09a7b89dd44f73e2ac0108fcc586e2154bdd0830f242f4f040e28789f
 runtime\nis.license.txt,streamline\nis.license.txt,f80ecfbce8a84a5b4c1c59dc5a9f0ee9cf5a989c9fba3a9486ee874f7595a454
 runtime\nvngx_dlss.dll,https://github.com/RankFTW/rhi-repo/releases/download/dlss-310.9.16/nvngx_dlss_310.9.16.zip,858ccff96360c3098db9264cd6f13d04a027e09b6ce7ad5bbc297570e824b4f2
 runtime\nvngx_dlss.license.txt,streamline\nvngx_dlss.license.txt,b6f4b4b6f582c9523ed4dfe89a4fae4cfc9c61f9c57e335e00ccee5f9b2b2e4b
@@ -49,10 +48,9 @@ feeder\reshade-shaders\Shaders\Includes\vort_TAA.fxh,feeder\reshade-shaders\Shad
 feeder\reshade-shaders\Shaders\Includes\vort_Tonemap.fxh,feeder\reshade-shaders\Shaders\Includes\vort_Tonemap.fxh,9413eef6190303e920356310bc3aa2a270c052a1bcfde44f024f0a8986095f30
 feeder\reshade-shaders\Textures\vort_BlueNoise.png,feeder\reshade-shaders\Textures\vort_BlueNoise.png,050d26db9283fbaece3b6883e300d22403631d83a12a5f2f79dc8b789b860305
 feeder\reshade-shaders\Textures\vort_MLUT.png,feeder\reshade-shaders\Textures\vort_MLUT.png,acb25ed926e7e847aeb0ef521745287d4ddda3c7f22e472ee42d61bb3064bbd7
-optiscaler\OptiScaler-0_9_96-shyvortex.zip,https://github.com/ShyVortex/OptiScaler-NR-PreSR-MFG/releases/download/v0.9.96/OptiScaler-NR-v0.9.96.zip,bc100c6e7092d569da7117e1861ed13024e4aa975a6134f0c39588975cb16381
-gitc-uplift\GITC-Uplift-2.0.0.zip,https://github.com/ghostinthecamera/GITC-Uplift/releases/download/v2.0.0/GITC-Uplift-2.0.0.zip,1eac38a62339e993cc98fd4f4773dd8a327b098b47c4d21fc070a9d3d6aac255
+optiscaler\OptiScaler-0_10_17-shyvortex.zip,https://github.com/ShyVortex/OptiScaler-NR-PreSR-MFG/releases/download/v0.10.17/OptiScaler-NR-v0.10.17.zip,da5a3da938c70ba4b2e28bab231535ebdc0e48da65b0a1b1c3c6e171e2dabffd
+gitc-uplift\GITC-Uplift-2.1.0.zip,https://github.com/ghostinthecamera/GITC-Uplift/releases/download/v2.1.0/GITC-Uplift-2.1.0.zip,f10f4a6d5f6c1b41b19971172d5b69d26cad5ad70afa1e2c2d433097672d73e9
 feeder-original\dlss5-feed-host64.exe,https://github.com/jlrouzies-fr/DLSS5-Feeder/releases/download/v2.0.0/DLSS5-Feeder-2.0.0.zip,7d360bf6d7b21d2d180346a40d74eafea45581802374225e6d30737fb97bc48f
 feeder-original\dlss5-feed.addon32,https://github.com/jlrouzies-fr/DLSS5-Feeder/releases/download/v2.0.0/DLSS5-Feeder-2.0.0.zip,7ec337e0023652655fbf0f40f815bc1b4cd95eec43e1216a681a9ac0bcef2793
 feeder-original\dlss5-feed.addon64,https://github.com/jlrouzies-fr/DLSS5-Feeder/releases/download/v2.0.0/DLSS5-Feeder-2.0.0.zip,d2b940c7617f8bc418ee0b02d3aed28cfd58e44e6095f0f862b6ff96a4388ffa
 feeder-original\DLSS5-Feeder-2.0.0.zip,https://github.com/jlrouzies-fr/DLSS5-Feeder/releases/download/v2.0.0/DLSS5-Feeder-2.0.0.zip,fa41fe2c5d3da803688775b802dc373a922daab0e721c8154a17066fcdd62584
-feeder\controls\dlss5-feed-controls.addon64,feeder\controls\dlss5-feed-controls.addon64,4c9d00f6e7f0865f3fd4bf28ff7b2457fe0361df35af04c3cf2f6ab665babbb4

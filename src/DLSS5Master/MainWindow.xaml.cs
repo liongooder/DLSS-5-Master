@@ -383,7 +383,7 @@ public sealed partial class MainWindow : Window
         static string Where(string path) =>
             path.StartsWith(Components.BundledPayload, StringComparison.OrdinalIgnoreCase) ? "the copies included with DLSS 5 Master" : path;
 
-        var (rt, runtimeText, neuralModel, rs, reshadeText, libCount) = await Task.Run(() =>
+        var (rt, runtimeText, neuralModel, needsModel, rs, reshadeText, libCount) = await Task.Run(() =>
         {
             var rt = _components.RuntimeDir;
             var files = _components.RuntimeFiles();
@@ -394,13 +394,18 @@ public sealed partial class MainWindow : Window
             var reshadeText = rs is null ? "Not found. Pick a ReShade_Setup_*_Addon.exe." : $"Using ReShade {Pe.GetFileVersion(rs)} ({Where(rs)})";
             int libCount = 0;
             try { libCount = Directory.Exists(AppPaths.DllLibrary) ? Directory.EnumerateFiles(AppPaths.DllLibrary, "*.dll", SearchOption.AllDirectories).Count() : 0; } catch { }
-            return (rt, runtimeText, _components.NeuralModelStatus, rs, reshadeText, libCount);
+            var needsModel = NeuralRuntimeSelection.Resolve(_settings.NeuralModel) == NeuralModelChoice.Nvidia && !Components.NvidiaModelDownloaded;
+            return (rt, runtimeText, _components.NeuralModelStatus, needsModel, rs, reshadeText, libCount);
         });
 
         if (read != _settingsRead) return;
         RuntimeStatus.Text = runtimeText;
         RuntimeStatus.Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources[rt is null ? "WarnText" : "AccentText"];
-        NeuralModelStatus.Text = neuralModel;
+        if (!_neuralModelDownloading)
+        {
+            NeuralModelStatus.Text = neuralModel;
+            NeuralModelDownloadButton.Visibility = needsModel ? Visibility.Visible : Visibility.Collapsed;
+        }
         ReShadeStatus.Text = reshadeText;
         ReShadeStatus.Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources[rs is null ? "WarnText" : "AccentText"];
         DllLibraryStatus.Text = $"{libCount} DLL build(s) in {AppPaths.DllLibrary}";
@@ -489,14 +494,37 @@ public sealed partial class MainWindow : Window
 
     private void ClearRuntime_Click(object sender, RoutedEventArgs e) { _settings.RuntimeFolder = ""; _settings.Save(); _ = RefreshSettingsPage(); }
 
+    private bool _neuralModelDownloading;
+
     private async void NeuralModelBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         var choice = (NeuralModelChoice)NeuralModelBox.SelectedIndex;
         if (!Enum.IsDefined(choice) || choice == _settings.NeuralModel) return;
         _settings.NeuralModel = choice;
         _settings.Save();
-        NeuralModelStatus.Text = "Checking the selected model…";
+        if (!_neuralModelDownloading) NeuralModelStatus.Text = "Checking the selected model…";
         await RefreshSettingsPage();
+    }
+
+    private async void NeuralModelDownload_Click(object sender, RoutedEventArgs e)
+    {
+        if (_neuralModelDownloading) return;
+        _neuralModelDownloading = true;
+        NeuralModelDownloadButton.IsEnabled = false;
+        string? problem = null;
+        try
+        {
+            var progress = new Progress<string>(text => NeuralModelStatus.Text = text);
+            await Components.DownloadNvidiaModelAsync(progress, CancellationToken.None);
+        }
+        catch (Exception ex) when (ex is InstallException or IOException or UnauthorizedAccessException or HttpRequestException or TaskCanceledException)
+        {
+            problem = ex is InstallException ? ex.Message : "Could not download the NVIDIA signed model: " + ex.Message;
+        }
+        _neuralModelDownloading = false;
+        NeuralModelDownloadButton.IsEnabled = true;
+        await RefreshSettingsPage();
+        if (problem is not null) NeuralModelStatus.Text = problem;
     }
 
     private async void PickReShade_Click(object sender, RoutedEventArgs e)

@@ -10,7 +10,7 @@
     <Content Include="../../src/DLSS5Master/addons/renodx-mfgunlock.addon64" Link="addons/renodx-mfgunlock.addon64" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../src/DLSS5Master/payload/feeder/**/*" Link="payload/feeder/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../src/DLSS5Master/payload/feeder-original/*" Link="payload/feeder-original/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
-    <Content Include="../../src/DLSS5Master/payload/gitc-uplift/GITC-Uplift-2.0.0.zip" Link="payload/gitc-uplift/GITC-Uplift-2.0.0.zip" CopyToOutputDirectory="PreserveNewest" />
-    <Content Include="../../src/DLSS5Master/payload/optiscaler/OptiScaler-0_9_96-shyvortex.zip" Link="payload/optiscaler/OptiScaler-0_9_96-shyvortex.zip" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../src/DLSS5Master/payload/gitc-uplift/GITC-Uplift-2.1.0.zip" Link="payload/gitc-uplift/GITC-Uplift-2.1.0.zip" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../src/DLSS5Master/payload/optiscaler/OptiScaler-0_10_17-shyvortex.zip" Link="payload/optiscaler/OptiScaler-0_10_17-shyvortex.zip" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

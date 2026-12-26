@@ -41,7 +41,6 @@ public static partial class Installers
                 Beside(feeder.DesktopPanel, FeederZipImport.DesktopPanelName);
                 Tree(feeder.ShaderRoot, Path.Combine(exeDir, "reshade-shaders"));
                 if (feeder.Verifier is not null) Beside(feeder.Verifier, Path.GetFileName(feeder.Verifier));
-                Beside(feeder.InGameControls, Components.FeederControlPanel);
                 bool usesHelper = req.Bitness != 64;
                 var host = usesHelper ? Path.Combine(exeDir, "host64") : exeDir;
                 Add(consumer, Path.Combine(host, ConsumerAddon));

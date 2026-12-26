@@ -135,7 +135,7 @@ public static partial class Installers
     {
         if (bitness != 64) return "The MFG unlock add-on only works with 64-bit games.";
         if (api != RenderApi.DX12) return "The MFG unlock add-on needs a DirectX 12 game (its Vulkan support is experimental and not offered).";
-        if (!hasFrameGen) return "This game has no DLSS Frame Generation (nvngx_dlssg.dll), which the MFG unlock builds on.";
+        // MFG unlock 2 adds frame generation itself in games without nvngx_dlssg.dll (experimental, enabled in its panel).
         return null;
     }
 
@@ -226,7 +226,7 @@ public static partial class Installers
             new(Route.Uplift, "GITC Uplift",
                 "Neural rendering through ReShade on RTX graphics, with or without the game's own DLSS. In game, open the GITC Uplift tab in ReShade to enable it.", upliftUnavailable),
             new(Route.MfgOnly, "MFG unlock only",
-                "Installs the MFG unlock with ReShade add-on support, without adding an NR route, neural model or Streamline. Requires a 64-bit DirectX 12 game with DLSS Frame Generation.",
+                "Installs the MFG unlock with ReShade add-on support, without adding an NR route, neural model or Streamline. Requires a 64-bit DirectX 12 game. In games without DLSS Frame Generation, turn on its experimental Add frame generation in game.",
                 MfgUnavailable(api, bitness, hasFrameGen)),
             new(Route.NeuralMaster, "NeuralMaster",
                 "Native game depth and motion → neural passes → Look/HDR. View development status in the NeuralMaster tab.",
@@ -298,7 +298,6 @@ public static partial class Installers
         // ---- 1. preconditions (nothing downloaded or changed yet)
         NeuralMasterProtection.Check(gameDir, exePath);
         bool feederLecram = req.Route == Route.Feeder && req.FeederBackend == FeederBackend.Lecram;
-        bool liveFeederControls = CanUseFeederLiveControls(req) && components.UseFeederLiveControls;
         if (feederLecram && FeederLecramUnavailable(req.Api, req.Bitness, req.NrAddonSource) is { } feederBackendProblem)
             throw new InstallException(feederBackendProblem);
         bool vulkanNr = req.Route == Route.NrAddon && req.Api == RenderApi.Vulkan;
@@ -398,11 +397,10 @@ public static partial class Installers
                 multipass = await components.MultipassAddonAsync(progress, ct);
                 break;
             case Route.Feeder:
-                feeder = liveFeederControls
-                    ? Components.FeederWithLiveControls()
-                    : await components.FeederAsync(progress, ct, requireDlss5NrBridge: feederLecram);
+                feeder = await components.FeederAsync(progress, ct, requireDlss5NrBridge: feederLecram);
                 if (!feederLecram)
-                    consumer = await components.RenoDxConsumerAsync(progress, ct, requirePinned: liveFeederControls);
+                    consumer = await components.RenoDxConsumerAsync(progress, ct,
+                        requirePinned: req.Bitness == 64 && feeder.RequiresPinnedRenoDx);
                 break;
             case Route.OptiScaler:
                 opti = await components.OptiScalerAsync(build, progress, ct);
@@ -1299,10 +1297,6 @@ public static partial class Installers
         ("work_resolution", "100"), ("mv_scale_x", "1.000"), ("mv_scale_y", "1.000"), ("host_window", "0"), ("async_home", "1"),
     };
 
-    internal static bool CanUseFeederLiveControls(InstallRequest request) =>
-        request is { Route: Route.Feeder, Bitness: 64, Api: RenderApi.DX11 or RenderApi.DX12 or RenderApi.Vulkan or RenderApi.OpenGL } &&
-        request.FeederBackend != FeederBackend.Lecram;
-
     private static bool IsDetroitExecutable(string exe) =>
         Path.GetFileName(exe).Equals("DetroitBecomeHuman.exe", StringComparison.OrdinalIgnoreCase);
 
@@ -1314,6 +1308,7 @@ public static partial class Installers
         bool useHelper = !x64;
         bool useLecram = req.FeederBackend == FeederBackend.Lecram;
         bool builtInMotion = req.Api == RenderApi.OpenGL;
+        bool integratedPanel = x64 && !useLecram && payload.RequiresPinnedRenoDx;
         if (req.Api == RenderApi.Vulkan)
         {
             AssertGameClosed(req.ExePath);
@@ -1389,13 +1384,12 @@ public static partial class Installers
         job.Log($"Configured ReShade.ini and {job.S.Rel(presetFile)} for the Feeder.");
 
         var cfgPath = Path.Combine(job.ExeDir, "dlss5-feed.cfg");
-        job.S.WriteTracked(cfgPath, BuildFeedCfg(Ini.ReadText(cfgPath), payload.InGameControls is not null));
+        job.S.WriteTracked(cfgPath, BuildFeedCfg(Ini.ReadText(cfgPath)));
 
         // The neural consumer runs in a 64-bit process: the game itself, or the helper for 32-bit games.
         var hostDir = useHelper ? Path.Combine(job.ExeDir, "host64") : job.ExeDir;
         var consumerName = useLecram ? NrAddon.Addon64 : ConsumerAddon;
-        var panelName = payload.InGameControls is null ? null : Components.FeederControlPanel;
-        SetAsideOtherAddons(job.S, job.ExeDir, feedName, panelName, useHelper ? null : consumerName,
+        SetAsideOtherAddons(job.S, job.ExeDir, feedName, useHelper ? null : consumerName,
             job.MfgFile is null ? null : Components.MfgAddon);
         if (useHelper) SetAsideOtherAddons(job.S, hostDir, ConsumerAddon);
         if (useLecram)
@@ -1424,17 +1418,13 @@ public static partial class Installers
         }
 
         EnableAddon(job, job.ExeDir, feedName);
-        if (panelName is not null)
-        {
-            job.S.CopyTracked(payload.InGameControls!, Path.Combine(job.ExeDir, panelName), "addon");
-            EnableAddon(job, job.ExeDir, panelName, "DLSS 5 Feeder Controls");
-            job.Log("The original Feeder and RenoDX run inside the game. Open the live Feeder controls with End or your saved shortcut.");
-        }
+        if (integratedPanel)
+            job.Log("Press Home or your saved shortcut to open the integrated Feeder panel.");
         if (consumerName is not null)
             EnableAddon(job, hostDir, consumerName, useLecram ? job.S.Manifest.AddonName : null);
         if (payload.DesktopPanel is not null)
             job.Log("In game, use the Feeder shortcut to open its desktop panel.");
-        job.Log(builtInMotion ? payload.DesktopPanel is null
+        job.Log(builtInMotion ? payload.DesktopPanel is null && !integratedPanel
                 ? "OpenGL uses the Feeder's built-in motion vectors. Press Alt+C to open Feeder settings."
                 : "OpenGL uses the Feeder's built-in motion vectors."
             : "In the ReShade overlay, enable DLSS5_Feed and vort_MotionEffects.");
@@ -1525,14 +1515,14 @@ public static partial class Installers
 
     private static string ToCrlf(string text) => text.Replace("\r\n", "\n").Replace("\n", "\r\n");
 
-    internal static string BuildFeedCfg(string existing, bool liveControls = false)
+    internal static string BuildFeedCfg(string existing)
     {
-        // Keep the original renderer and give the shortcut to exactly one panel.
+        // Bring a shortcut from the retired companion panel back to the Feeder.
         var entries = Ini.Entries(existing);
         var originalKey = entries.LastOrDefault(entry => entry.key.Equals("panel_key", StringComparison.OrdinalIgnoreCase)).value;
         var liveKey = entries.LastOrDefault(entry => entry.key.Equals("live_panel_key", StringComparison.OrdinalIgnoreCase)).value;
-        var updatePanelKey = liveControls || liveKey is not null;
-        var shortcut = (originalKey == "0" ? liveKey ?? originalKey : originalKey) ?? "35";
+        var migrateShortcut = liveKey is not null;
+        var shortcut = originalKey is null or "0" ? liveKey : originalKey;
 
         var known = FeedCfgDefaults.ToDictionary(d => d.Key, d => d.Value, StringComparer.OrdinalIgnoreCase);
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -1544,7 +1534,7 @@ public static partial class Installers
             if (eq > 0 && !t.StartsWith(';') && !t.StartsWith('#'))
             {
                 var key = raw[..eq].Trim();
-                if (updatePanelKey && (key.Equals("panel_key", StringComparison.OrdinalIgnoreCase) ||
+                if (migrateShortcut && (key.Equals("panel_key", StringComparison.OrdinalIgnoreCase) ||
                     key.Equals("live_panel_key", StringComparison.OrdinalIgnoreCase))) continue;
                 if (known.ContainsKey(key))
                 {
@@ -1558,11 +1548,7 @@ public static partial class Installers
         while (lines.Count > 0 && lines[^1].Trim().Length == 0) lines.RemoveAt(lines.Count - 1);
         foreach (var (key, value) in FeedCfgDefaults)
             if (!seen.Contains(key)) lines.Add($"{key}={value}");
-        if (updatePanelKey)
-        {
-            lines.Add($"panel_key={(liveControls ? "0" : shortcut)}");
-            if (liveControls) lines.Add($"live_panel_key={shortcut}");
-        }
+        if (migrateShortcut) lines.Add($"panel_key={shortcut}");
         return string.Join("\r\n", lines) + "\r\n";
     }
 
@@ -1720,6 +1706,8 @@ public static partial class Installers
                 job.Log($"Warning: {f.Rel} is {v}; the MFG unlock wants DLSS Frame Generation 310.x. Use the Swap button to update it.");
         }
         EnableAddon(job, job.ExeDir, Components.MfgAddon);
+        if (frameGen.Count == 0)
+            job.Log("This game has no DLSS Frame Generation of its own. In game, open MFG unlock's panel and turn on Add frame generation (experimental).");
         job.Log($"MFG backend disk identity: version={Pe.GetFileVersion(job.MfgFile!)}; SHA256={NativeMfgProviders.Hash(job.MfgFile!)}. Existing game-controlled settings are preserved.");
         job.Log("Native menu capacity, requested generated-frame count, API acceptance and distinct presented output require separate live evidence. Installation is not proof of 4x/6x, Dynamic MFG support, or pre-query hook readiness.");
     }

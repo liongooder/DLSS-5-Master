@@ -56,7 +56,7 @@ public sealed partial class MainWindow
         bool customFeeder = !string.IsNullOrWhiteSpace(_settings.FeederFolder);
         var feederZip = customFeeder ? FeederZipImport.DisplayName(_settings.FeederFolder) : null;
         if (!_feederZipWorking) RefreshFeederZipStatus(customFeeder, feederZip);
-        var stamp = System.Text.Json.JsonSerializer.Serialize(new { Updates.State, _updating, _componentWorking, customFeeder, feederZip, _settings.FeederLiveControls });
+        var stamp = System.Text.Json.JsonSerializer.Serialize(new { Updates.State, _updating, _componentWorking, customFeeder, feederZip });
         if (_updatesViewStamp == stamp) return;
         _updatesViewStamp = stamp;
         AutoCheckBox.IsChecked = Updates.State.AutoCheck;
@@ -123,15 +123,9 @@ public sealed partial class MainWindow
         ChooseFeederZipButton.IsEnabled = true;
         var (version, _, updated) = Updates.InUse(Updates.Sources.First(source => source.Id == "feeder"));
         AutomaticFeederButton.IsEnabled = custom || updated;
-        FeederLiveControlsBox.IsEnabled = true;
-        FeederLiveControlsBox.IsChecked = _settings.FeederLiveControls;
         FeederZipStatus.Text = custom
-            ? zip is null ? "Selected ZIP unavailable. Choose it again or use the original." : $"Selected ZIP · {zip}"
-            : updated ? $"Feeder {version} (accepted update)." : $"Original Feeder {version} (included).";
-        if (_settings.FeederLiveControls)
-            FeederZipStatus.Text += custom
-                ? "\n64-bit Feeder installs with RenoDX use the included build while live controls are enabled."
-                : "\nInstall or reinstall a 64-bit Feeder game with RenoDX to use live controls.";
+            ? zip is null ? "Selected ZIP unavailable. Choose it again or use the bundled Feeder." : $"Selected ZIP · {zip}"
+            : updated ? $"Feeder {version} (accepted update)." : $"Upstream Feeder {version} (included).";
         FeederZipStatus.Foreground = Res(custom && zip is null ? "WarnText" : "MutedText");
     }
 
@@ -139,7 +133,7 @@ public sealed partial class MainWindow
     {
         if (_feederZipWorking || _busy || _bulkRunning || _appUpdating || _componentWorking) return;
         _feederZipWorking = true;
-        ChooseFeederZipButton.IsEnabled = AutomaticFeederButton.IsEnabled = FeederLiveControlsBox.IsEnabled = false;
+        ChooseFeederZipButton.IsEnabled = AutomaticFeederButton.IsEnabled = false;
         string? error = null;
         try
         {
@@ -174,36 +168,14 @@ public sealed partial class MainWindow
         catch (Exception ex) { ShowFeederZipError($"Could not save the Feeder selection. {ex.Message}"); }
     }
 
-    private void FeederLiveControls_Click(object sender, RoutedEventArgs e)
-    {
-        if (_feederZipWorking || _busy || _bulkRunning || _appUpdating || _componentWorking)
-        {
-            RefreshUpdatesPanel();
-            return;
-        }
-        try
-        {
-            SaveFeederSelection(_settings.FeederFolder, FeederLiveControlsBox.IsChecked == true);
-            RefreshUpdatesPanel();
-        }
-        catch (Exception ex)
-        {
-            RefreshUpdatesPanel();
-            ShowFeederZipError($"Could not save the Feeder selection. {ex.Message}");
-        }
-    }
-
-    private void SaveFeederSelection(string folder, bool? liveControls = null)
+    private void SaveFeederSelection(string folder)
     {
         var previous = _settings.FeederFolder;
-        var priorLiveControls = _settings.FeederLiveControls;
         _settings.FeederFolder = folder;
-        if (liveControls.HasValue) _settings.FeederLiveControls = liveControls.Value;
         try { _settings.Save(); }
         catch
         {
             _settings.FeederFolder = previous;
-            _settings.FeederLiveControls = priorLiveControls;
             throw;
         }
         _ = RefreshComponentsAsync();

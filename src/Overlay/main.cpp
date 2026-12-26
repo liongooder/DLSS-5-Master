@@ -30,6 +30,10 @@
 #include <cstdio>
 #include <cstdint>
 #include <string>
+#include <cstring>
+#include <atomic>
+#include <exception>
+#include "sync_d3d12.hpp"
 
 #include <winrt/base.h>
 #include <winrt/Windows.Foundation.h>
@@ -129,6 +133,8 @@ struct App
     NvOFHandle of_handle = nullptr;
     ID3D12Fence *of_fence = nullptr;      // "the greyscale is written" (the queue signals), "the answer is written" (the engine)
     UINT64 of_value = 0;
+    UINT64 of_pending = 0;
+    bool of_uncertain = false;
     HANDLE of_event = nullptr;            // waits on of_fence; its own, so a wait that gave up cannot wake another (see BuildMotion)
     ID3D12Resource *luma[2] = {};         // half-size greyscale of this frame and the previous one
     NvOFGPUBufferHandle luma_of[2] = {};
@@ -232,22 +238,49 @@ struct App
     bool motion_on = true;
     bool reset = true;
     bool quit = false;
-    const char *volatile closing_step = "";   // where shutdown is, for the watchdog's log line
+    std::atomic<const char *> closing_step{ "" };   // where shutdown is, for the watchdog's log line
 };
 static App g;
 
 // ---------------------------------------------------------------------------------------------
 // D3D12 helpers
 
+struct SynchronizationFailure { const char* operation; HRESULT result; };
+[[noreturn]] static void FailSync(const char* operation, HRESULT result = E_FAIL, const char* domain = "policy")
+{
+    if (std::strcmp(domain, "policy") == 0)
+        Log("SYNC_FAILURE operation=%s result_source=policy ownership=retained_until_process_exit", operation);
+    else Log("SYNC_FAILURE operation=%s result_source=api raw_domain=%s raw=0x%08lX ownership=retained_until_process_exit", operation, domain, static_cast<unsigned long>(result));
+    g.quit = true;
+    if (g.window) ShowWindow(g.window, SW_HIDE);
+    throw SynchronizationFailure{ operation, result };
+}
+static void CheckSync(HRESULT result, const char* operation)
+{
+    if (FAILED(result)) FailSync(operation, result, "HRESULT");
+}
+static UINT64 NextFence(UINT64& value)
+{
+    if (value >= UINT64_MAX - 1) FailSync("fence_value_exhausted");
+    return ++value;
+}
+static void RequireFence(ID3D12Fence* fence, HANDLE event, UINT64 value, DWORD milliseconds, const char* operation)
+{
+    const auto proof = overlay::sync::WaitFenceDetailed(fence, event, value, milliseconds);
+    if (proof.status != overlay::sync::Completion::complete)
+    {
+        Log("completion proof failed: %s, status=%s, value=%llu", operation, overlay::sync::Name(proof.status), value);
+        if (proof.source != overlay::sync::FaultSource::policy)
+            FailSync(operation, static_cast<HRESULT>(proof.raw), proof.source == overlay::sync::FaultSource::hresult ? "HRESULT" : "Win32");
+        FailSync(operation);
+    }
+}
 static void WaitGpu()
 {
-    const UINT64 v = ++g.fence_value;
-    g.queue->Signal(g.fence, v);
-    if (g.fence->GetCompletedValue() < v)
-    {
-        g.fence->SetEventOnCompletion(v, g.fence_event);
-        WaitForSingleObject(g.fence_event, 5000);
-    }
+    if (!g.queue || !g.fence || !g.fence_event) FailSync("missing_direct_queue_receipt");
+    const UINT64 value = NextFence(g.fence_value);
+    CheckSync(g.queue->Signal(g.fence, value), "direct_queue_signal");
+    RequireFence(g.fence, g.fence_event, value, 5000, "direct_queue_drain");
 }
 
 // Three GPU timestamps per frame: start, after DLSS + the neural pass, after the in-between frames.
@@ -288,26 +321,28 @@ static void ReadTimestamps()
 static void BeginList()
 {
     const UINT i = g.ring_next;
-    g.ring_next = (g.ring_next + 1) % 8;
-    if (g.fence->GetCompletedValue() < g.ring_value[i])
-    {
-        g.fence->SetEventOnCompletion(g.ring_value[i], g.fence_event);
-        WaitForSingleObject(g.fence_event, 5000);
-    }
-    g.ring[i]->Reset();
-    g.list->Reset(g.ring[i], nullptr);
+    RequireFence(g.fence, g.fence_event, g.ring_value[i], 5000, "allocator_receipt");
+    CheckSync(g.ring[i]->Reset(), "allocator_reset");
+    CheckSync(g.list->Reset(g.ring[i], nullptr), "command_list_reset");
     g.ring_current = g.ring[i];
+    g.ring_next = (g.ring_next + 1) % 8;
 }
 
-// Submits the list and marks its allocator as busy until the GPU gets this far. Nothing waits here.
+// Only a successfully scheduled same-queue signal earns an allocator receipt.
 static void EndList()
 {
-    g.list->Close();
-    ID3D12CommandList *lists[] = { g.list };
-    g.queue->ExecuteCommandLists(1, lists);
-    const UINT64 v = ++g.fence_value;
-    g.queue->Signal(g.fence, v);
-    for (UINT k = 0; k < 8; ++k) if (g.ring[k] == g.ring_current) g.ring_value[k] = v;
+    struct SubmissionOps {
+        HRESULT closeResult = S_OK, signalResult = S_OK;
+        bool Close() { closeResult = g.list->Close(); return SUCCEEDED(closeResult); }
+        void Execute() const { ID3D12CommandList* lists[]{ g.list }; g.queue->ExecuteCommandLists(1, lists); }
+        bool Signal(UINT64 value) { signalResult = g.queue->Signal(g.fence, value); return SUCCEEDED(signalResult); }
+    } ops;
+    const UINT64 value = NextFence(g.fence_value);
+    const auto result = overlay::sync::Submit(ops, value);
+    if (result != overlay::sync::Submission::accepted)
+        FailSync(result == overlay::sync::Submission::close_failed ? "command_list_close" : "post_execute_signal",
+                 result == overlay::sync::Submission::close_failed ? ops.closeResult : ops.signalResult, "HRESULT");
+    for (UINT k = 0; k < 8; ++k) if (g.ring[k] == g.ring_current) g.ring_value[k] = value;
 }
 
 static void Barrier(ID3D12Resource *r, D3D12_RESOURCE_STATES before, D3D12_RESOURCE_STATES after)
@@ -564,6 +599,7 @@ static bool InitD3D12()
     WriteAddonDefaults();
     HMODULE dxgi = LoadLibraryW(L"dxgi.dll");
     HMODULE d3d12 = LoadLibraryW(L"d3d12.dll");
+    if (!dxgi || !d3d12) FailSync("D3D12_loader_unavailable");
     wchar_t dxgi_path[MAX_PATH] = {};
     GetModuleFileNameW(dxgi, dxgi_path, MAX_PATH);
     Log("dxgi.dll: %ls", dxgi_path);
@@ -574,6 +610,7 @@ static bool InitD3D12()
 
     auto create_device = reinterpret_cast<PFN_CreateDevice>(create);
     auto create_factory = reinterpret_cast<PFN_CreateFactory2>(GetProcAddress(dxgi, "CreateDXGIFactory2"));
+    if (!create_device || !create_factory) FailSync("D3D12_entry_unavailable");
     IDXGIFactory4 *factory = nullptr;
     if (FAILED(create_factory(0, IID_PPV_ARGS(&factory)))) { Log("no DXGI factory"); return false; }
     if (FAILED(create_device(nullptr, D3D_FEATURE_LEVEL_12_0, IID_PPV_ARGS(&g.dev)))) { Log("no D3D12 device"); return false; }
@@ -587,13 +624,14 @@ static bool InitD3D12()
 
     D3D12_COMMAND_QUEUE_DESC qd = {};
     qd.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
-    g.dev->CreateCommandQueue(&qd, IID_PPV_ARGS(&g.queue));
-    g.dev->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&g.alloc));
-    g.dev->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, g.alloc, nullptr, IID_PPV_ARGS(&g.list));
-    g.list->Close();
-    for (auto &a : g.ring) g.dev->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&a));
-    g.dev->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&g.fence));
+    CheckSync(g.dev->CreateCommandQueue(&qd, IID_PPV_ARGS(&g.queue)), "create_direct_queue");
+    CheckSync(g.dev->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&g.alloc)), "create_setup_allocator");
+    CheckSync(g.dev->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, g.alloc, nullptr, IID_PPV_ARGS(&g.list)), "create_command_list");
+    CheckSync(g.list->Close(), "initial_command_list_close");
+    for (auto &a : g.ring) CheckSync(g.dev->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&a)), "create_ring_allocator");
+    CheckSync(g.dev->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&g.fence)), "create_completion_fence");
     g.fence_event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    if (!g.fence_event) FailSync("create_completion_event", static_cast<HRESULT>(GetLastError()), "Win32");
     InitTimestamps();
 
     // Overlay window over the game's client area: no frame, click-through, never activated, no taskbar
@@ -636,7 +674,7 @@ static bool InitD3D12()
         FAILED(hr = g.dcomp->Commit()))
     { Log("DirectComposition set-up failed: 0x%08X", hr); return false; }
     sc1->Release();
-    for (UINT i = 0; i < 6; ++i) g.swap->GetBuffer(i, IID_PPV_ARGS(&g.back[i]));
+    for (UINT i = 0; i < 6; ++i) CheckSync(g.swap->GetBuffer(i, IID_PPV_ARGS(&g.back[i])), "get_back_buffer");
 
     D3D12_FEATURE_DATA_FORMAT_SUPPORT fs = { g.fmt };
     g.dev->CheckFeatureSupport(D3D12_FEATURE_FORMAT_SUPPORT, &fs, sizeof(fs));
@@ -669,7 +707,7 @@ static bool InitCapture()
     HRESULT hr = D3D11CreateDevice(adapter, D3D_DRIVER_TYPE_UNKNOWN, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, &fl, 1,
                                    D3D11_SDK_VERSION, &d11, nullptr, &c11);
     adapter->Release();
-    if (FAILED(hr)) { Log("no D3D11 device for capture: 0x%08X", hr); return false; }
+    if (FAILED(hr)) { Log("error: Direct3D 11 capture device could not start (0x%08X)", hr); return false; }
     d11->QueryInterface(IID_PPV_ARGS(&g.dev11));
     c11->QueryInterface(IID_PPV_ARGS(&g.ctx11));
     d11->Release();
@@ -679,12 +717,19 @@ static bool InitCapture()
     winrt::com_ptr<::IInspectable> insp;
     hr = CreateDirect3D11DeviceFromDXGIDevice(dxgi_dev, insp.put());
     dxgi_dev->Release();
-    if (FAILED(hr)) { Log("capture device not available: 0x%08X", hr); return false; }
+    if (FAILED(hr)) { Log("error: Windows capture device is unavailable (0x%08X)", hr); return false; }
     g.rt_device = insp.as<wd3d::IDirect3DDevice>();
 
     auto interop = winrt::get_activation_factory<wgc::GraphicsCaptureItem, IGraphicsCaptureItemInterop>();
     hr = interop->CreateForWindow(g.target, winrt::guid_of<wgc::GraphicsCaptureItem>(), winrt::put_abi(g.item));
-    if (FAILED(hr)) { Log("this window cannot be captured: 0x%08X", hr); return false; }
+    if (FAILED(hr))
+    {
+        if (hr == E_ACCESSDENIED)
+            Log("error: Windows denied window capture for this process (0x%08X). The overlay did not start.", hr);
+        else
+            Log("error: Windows could not capture this window (0x%08X). The overlay did not start.", hr);
+        return false;
+    }
 
     const auto size = g.item.Size();
     g.pool = wgc::Direct3D11CaptureFramePool::CreateFreeThreaded(g.rt_device, CaptureFormat(), 3, size);
@@ -1053,10 +1098,10 @@ static void BuildFrameGeneration(UINT w, UINT h)
     cp.NativeBackbufferFormat = g.fmt;
     cp.RenderWidth = w;
     cp.RenderHeight = h;
-    g.alloc->Reset();
-    g.list->Reset(g.alloc, nullptr);
+    CheckSync(g.alloc->Reset(), "setup_allocator_reset");
+    CheckSync(g.list->Reset(g.alloc, nullptr), "setup_list_reset");
     const NVSDK_NGX_Result r = NGX_D3D12_CREATE_DLSSG(g.list, 1, 1, &g.fg_feature, g.params, &cp);
-    g.list->Close();
+    CheckSync(g.list->Close(), "setup_list_close");
     ID3D12CommandList *lists[] = { g.list };
     g.queue->ExecuteCommandLists(1, lists);
     WaitGpu();
@@ -1254,15 +1299,33 @@ static void InitMotion()
 
 // The textures go before the session: released after nvOFDestroy, the driver read freed memory while freeing them (a
 // crash at the first window resize); unregistered, released, then the session destroyed, 30 resizes in a row are fine.
+static void WaitMotion()
+{
+    if (g.of_uncertain) FailSync("uncertain_optical_flow_submission");
+    if (!g.of_pending) return;
+    RequireFence(g.of_fence, g.of_event, g.of_pending, 5000, "optical_flow_completion");
+    g.of_pending = 0;
+}
 static void ReleaseMotion()
 {
+    if (g.of_handle || g.luma[0] || g.luma[1] || g.flow) { WaitGpu(); WaitMotion(); }
     g.motion_ready = false;
     if (g.of_handle)
-        for (NvOFGPUBufferHandle *b : { &g.luma_of[0], &g.luma_of[1], &g.flow_of })
-            if (*b) { NV_OF_UNREGISTER_RESOURCE_PARAMS_D3D12 up = { *b }; g.of.nvOFUnregisterResourceD3D12(&up); *b = nullptr; }
-    for (auto &l : g.luma) Release(l);
+        for (NvOFGPUBufferHandle* b : { &g.luma_of[0], &g.luma_of[1], &g.flow_of })
+            if (*b) {
+                NV_OF_UNREGISTER_RESOURCE_PARAMS_D3D12 up = { *b };
+                const auto result = g.of.nvOFUnregisterResourceD3D12(&up);
+                if (result != NV_OF_SUCCESS) FailSync("optical_flow_unregister", static_cast<HRESULT>(result), "NV_OF_STATUS");
+                *b = nullptr;
+            }
+    // No texture is released before ALL unregistrations succeed.
+    for (auto& l : g.luma) Release(l);
     Release(g.flow);
-    if (g.of_handle) { g.of.nvOFDestroy(g.of_handle); g.of_handle = nullptr; }
+    if (g.of_handle) {
+        const auto result = g.of.nvOFDestroy(g.of_handle);
+        if (result != NV_OF_SUCCESS) FailSync("optical_flow_destroy", static_cast<HRESULT>(result), "NV_OF_STATUS");
+        g.of_handle = nullptr;
+    }
 }
 
 // Per picture size: an optical-flow session at half size, and the textures it reads and writes. Registering them is fenced
@@ -1272,10 +1335,17 @@ static void BuildMotion(UINT w, UINT h)
     ReleaseMotion();
     if (!g.nvof_dll) return;
     const UINT lw = w / 2, lh = h / 2;
-    NV_OF_STATUS s = g.of.nvCreateOpticalFlowD3D12(g.dev, &g.of_handle);
+    NV_OF_STATUS s = NV_OF_SUCCESS;
     for (UINT grid : { 2u, 4u })
     {
-        if (s != NV_OF_SUCCESS) break;
+        // A failed init is not a reusable initialized session. Try each grid
+        // with a fresh handle, retiring the unsuccessful handle before retry.
+        s = g.of.nvCreateOpticalFlowD3D12(g.dev, &g.of_handle);
+        if (s != NV_OF_SUCCESS) {
+            if (g.of_handle) FailSync("optical_flow_create_uncertain", static_cast<HRESULT>(s), "NV_OF_STATUS");
+            break;
+        }
+        if (!g.of_handle) FailSync("optical_flow_create_null_handle");
         NV_OF_INIT_PARAMS ip = {};
         ip.width = lw;
         ip.height = lh;
@@ -1286,6 +1356,10 @@ static void BuildMotion(UINT w, UINT h)
         ip.inputBufferFormat = NV_OF_BUFFER_FORMAT_GRAYSCALE8;
         s = g.of.nvOFInit(g.of_handle, &ip);
         if (s == NV_OF_SUCCESS) { g.grid = grid; break; }
+        const auto destroyResult = g.of.nvOFDestroy(g.of_handle);
+        if (destroyResult != NV_OF_SUCCESS)
+            FailSync("optical_flow_failed_init_destroy", static_cast<HRESULT>(destroyResult), "NV_OF_STATUS");
+        g.of_handle = nullptr;
     }
     if (s != NV_OF_SUCCESS) { Log("optical flow could not start (%d): no motion", s); ReleaseMotion(); return; }
 
@@ -1294,33 +1368,24 @@ static void BuildMotion(UINT w, UINT h)
         l = MakeTex(lw, lh, DXGI_FORMAT_R8_UNORM, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_HEAP_FLAG_NONE, D3D12_RESOURCE_STATE_COMMON);
     g.flow = MakeTex((lw + g.grid - 1) / g.grid, (lh + g.grid - 1) / g.grid, DXGI_FORMAT_R16G16_SINT,
                      D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_HEAP_FLAG_NONE, D3D12_RESOURCE_STATE_COMMON);
-    bool ready = true;
     for (auto [r, handle] : { std::pair{ g.luma[0], &g.luma_of[0] }, std::pair{ g.luma[1], &g.luma_of[1] }, std::pair{ g.flow, &g.flow_of } })
     {
-        if (!ready || !r) { ready = false; break; }
+        if (!r) FailSync("optical_flow_texture_allocation");
         NV_OF_REGISTER_RESOURCE_PARAMS_D3D12 rp = {};
         rp.resource = r;
         rp.inputFencePoint = { g.of_fence, g.of_value };
         rp.hOFGpuBuffer = handle;
-        rp.outputFencePoint = { g.of_fence, g.of_value + 1 };
-        ready = g.of.nvOFRegisterResourceD3D12(g.of_handle, &rp) == NV_OF_SUCCESS && *handle;
-        if (ready) ++g.of_value;
+        rp.outputFencePoint = { g.of_fence, NextFence(g.of_value) };
+        g.of_uncertain = true;
+        const auto result = g.of.nvOFRegisterResourceD3D12(g.of_handle, &rp);
+        if (result != NV_OF_SUCCESS || !*handle)
+            FailSync("optical_flow_registration", static_cast<HRESULT>(result), "NV_OF_STATUS");
+        g.of_pending = rp.outputFencePoint.value;
+        g.of_uncertain = false;
     }
-    bool done = ready && g.of_fence->GetCompletedValue() >= g.of_value;
-    if (ready && !done)
-    {
-        ResetEvent(g.of_event);   // a wait that gave up earlier may have set it since
-        g.of_fence->SetEventOnCompletion(g.of_value, g.of_event);
-        done = WaitForSingleObject(g.of_event, 2000) == WAIT_OBJECT_0;
-    }
-    if (!done)
-    {
-        // Nothing may wait on a value that never comes: the fence is set past everything this session promised. The engine
-        // may still be registering, so the session and its textures stay until the next rebuild (or the end) frees them.
-        g.of_fence->Signal(++g.of_value);
-        Log("optical flow textures not ready: no motion");
-        return;
-    }
+    // Engine completion is independent of a direct-queue drain. Never CPU-signal
+    // this fence to turn a registration timeout into artificial completion.
+    WaitMotion();
     g.have_prev = false;
     g.cur = 0;
     g.motion_ready = true;
@@ -1340,9 +1405,9 @@ static bool MeasureMotion()
     bool measured = false;
     if (g.have_prev && g.motion_on)
     {
-        NV_OF_FENCE_POINT written = { g.of_fence, ++g.of_value };
-        g.queue->Signal(g.of_fence, written.value);
-        NV_OF_FENCE_POINT answered = { g.of_fence, ++g.of_value };
+        NV_OF_FENCE_POINT written = { g.of_fence, NextFence(g.of_value) };
+        CheckSync(g.queue->Signal(g.of_fence, written.value), "optical_flow_input_signal");
+        NV_OF_FENCE_POINT answered = { g.of_fence, NextFence(g.of_value) };
         NV_OF_EXECUTE_INPUT_PARAMS_D3D12 in = {};
         in.inputFrame = g.luma_of[g.cur];
         in.referenceFrame = g.luma_of[1 - g.cur];
@@ -1351,12 +1416,13 @@ static bool MeasureMotion()
         NV_OF_EXECUTE_OUTPUT_PARAMS_D3D12 out = {};
         out.outputBuffer = g.flow_of;
         out.fencePoint = &answered;
-        const NV_OF_STATUS s = g.of.nvOFExecuteD3D12(g.of_handle, &in, &out);
-        static bool said = false;
-        if (s != NV_OF_SUCCESS && !said) { Log("optical flow failed (%d)", s); said = true; }
-        if (s == NV_OF_SUCCESS) measured = true;
-        else g.queue->Signal(g.of_fence, answered.value);   // the engine will not: nothing may wait on it for ever
-        g.queue->Wait(g.of_fence, answered.value);
+        g.of_uncertain = true;
+        const NV_OF_STATUS result = g.of.nvOFExecuteD3D12(g.of_handle, &in, &out);
+        if (result != NV_OF_SUCCESS) FailSync("optical_flow_execute", static_cast<HRESULT>(result), "NV_OF_STATUS");
+        g.of_pending = answered.value;
+        g.of_uncertain = false;
+        CheckSync(g.queue->Wait(g.of_fence, answered.value), "optical_flow_answer_dependency");
+        measured = true;
     }
     g.have_prev = true;
     g.cur = 1 - g.cur;
@@ -1418,6 +1484,7 @@ static void MotionPasses(bool measured)
 static void ReleaseFrameResources()
 {
     WaitGpu();
+    WaitMotion();
     ForgetFrameTextures();
     if (g.feature) { NVSDK_NGX_D3D12_ReleaseFeature(g.feature); g.feature = nullptr; }
     ReleaseFrameGeneration();
@@ -1480,10 +1547,10 @@ static bool BuildFrameResources(UINT w, UINT h)
     // that matches the feature.
     NVSDK_NGX_Parameter_SetUI(g.params, NVSDK_NGX_Parameter_DLSS_Render_Subrect_Dimensions_Width, w);
     NVSDK_NGX_Parameter_SetUI(g.params, NVSDK_NGX_Parameter_DLSS_Render_Subrect_Dimensions_Height, h);
-    g.alloc->Reset();
-    g.list->Reset(g.alloc, nullptr);
+    CheckSync(g.alloc->Reset(), "setup_allocator_reset");
+    CheckSync(g.list->Reset(g.alloc, nullptr), "setup_list_reset");
     NVSDK_NGX_Result r = NGX_D3D12_CREATE_DLSS_EXT(g.list, 1, 1, &g.feature, g.params, &cp);
-    g.list->Close();
+    CheckSync(g.list->Close(), "setup_list_close");
     ID3D12CommandList *lists[] = { g.list };
     g.queue->ExecuteCommandLists(1, lists);
     WaitGpu();
@@ -1501,9 +1568,9 @@ static void ResizeSwapchain(UINT w, UINT h)
 {
     WaitGpu();
     for (auto &b : g.back) Release(b);
-    g.swap->ResizeBuffers(6, w, h, g.fmt, 0);
+    CheckSync(g.swap->ResizeBuffers(6, w, h, g.fmt, 0), "resize_swapchain");
     SetSwapColorSpace();
-    for (UINT i = 0; i < 6; ++i) g.swap->GetBuffer(i, IID_PPV_ARGS(&g.back[i]));
+    for (UINT i = 0; i < 6; ++i) CheckSync(g.swap->GetBuffer(i, IID_PPV_ARGS(&g.back[i])), "get_back_buffer");
 }
 
 // Copies a finished frame into the next back buffer and queues it to be shown at a screen refresh. The
@@ -1518,7 +1585,7 @@ static void PresentTexture(ID3D12Resource *src, D3D12_RESOURCE_STATES state)
     Barrier(bb, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_PRESENT);
     if (state != D3D12_RESOURCE_STATE_COMMON) Barrier(src, D3D12_RESOURCE_STATE_COPY_SOURCE, state);
     EndList();
-    g.swap->Present(1, 0);
+    CheckSync(g.swap->Present(1, 0), "present_overlay_frame");
 }
 
 // The screen's refresh rate where the game window is.
@@ -1632,7 +1699,7 @@ struct PendingDump
     D3D12_PLACED_SUBRESOURCE_FOOTPRINT fp = {};
 };
 static const int kDumpFrames = 5;
-static PendingDump g_dumps[kDumpFrames * 8];
+static PendingDump g_dumps[kDumpFrames * 10];
 static UINT g_dump_count = 0;
 
 static void WriteRaw(const std::wstring &name, UINT w, UINT h, DXGI_FORMAT fmt, const BYTE *rows, UINT64 pitch)
@@ -1743,6 +1810,10 @@ static void TestDump(ID3D12Resource *real, D3D12_RESOURCE_STATES real_state, UIN
     if (g.still) Dump12(g.still, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, n + L"-still.raw");
     if (g.flow) Dump12(g.flow, D3D12_RESOURCE_STATE_COMMON, n + L"-flow.raw");
     Dump12(real, real_state, n + L"-out.raw");
+    // Same-frame evidence for the HDR path: what DLSS-G read and what it
+    // returned before Finish. With --fg 1 the raw result is that sole interval.
+    if (g.fg_in) Dump12(g.fg_in, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, n + L"-fg-input.raw");
+    if (g.fg_raw && generated) Dump12(g.fg_raw, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, n + L"-fg-raw.raw");
     for (UINT i = 0; i < generated; ++i)
         Dump12(g.interp[i], D3D12_RESOURCE_STATE_UNORDERED_ACCESS, n + L"-fg" + std::to_wstring(i + 1) + L".raw");
     if (done < kDumpFrames) return;
@@ -1751,15 +1822,57 @@ static void TestDump(ID3D12Resource *real, D3D12_RESOURCE_STATES real_state, UIN
 }
 #endif
 
+static void LogFrameFence(const char* status, UINT64 completed)
+{
+    const UINT64 capture_done = g.copy_fence ? g.copy_fence->GetCompletedValue() : 0;
+    const UINT64 motion_done = g.of_fence ? g.of_fence->GetCompletedValue() : 0;
+    Log("previous frame %s: direct=%llu/%llu, capture=%llu/%llu, optical flow=%llu/%llu, device D3D12=0x%08lX D3D11=0x%08lX",
+        status, completed, g.frame_done_value, capture_done, g.copy_value, motion_done, g.of_pending,
+        static_cast<unsigned long>(g.dev->GetDeviceRemovedReason()),
+        static_cast<unsigned long>(g.dev11 ? g.dev11->GetDeviceRemovedReason() : S_OK));
+}
+
+static bool PreviousFrameReady(overlay::sync::FrameFenceWait& wait)
+{
+    using overlay::sync::FrameFenceState;
+    if (!g.fence) FailSync("missing_previous_frame_fence");
+    const UINT64 completed = g.fence->GetCompletedValue();
+    switch (wait.Poll(completed, g.frame_done_value, GetTickCount64()))
+    {
+    case FrameFenceState::ready:
+        return true;
+    case FrameFenceState::pending:
+        return false;
+    case FrameFenceState::slow:
+        LogFrameFence("pending", completed);
+        ShowWindow(g.window, SW_HIDE);
+        return false;
+    case FrameFenceState::recovered:
+        LogFrameFence("recovered", completed);
+        g.reset = true;
+        if (g.fg_now > 0)
+        {
+            g.fg_frames = g.fg_now = 0;
+            Log("frame generation paused for this overlay session after the delayed frame");
+        }
+        return true;
+    case FrameFenceState::timed_out:
+        LogFrameFence("timed out", completed);
+        Log("error: the GPU did not finish the overlay's previous frame within 8 seconds. Try a lower overlay quality with frame generation off");
+        FailSync("previous_frame_completion");
+    case FrameFenceState::device_removed:
+        LogFrameFence("lost its device", completed);
+        Log("error: the overlay lost its DirectX 12 graphics device");
+        FailSync("previous_frame_device_removed");
+    case FrameFenceState::invalid_value:
+        FailSync("invalid_previous_frame_fence");
+    }
+    return false;
+}
+
 static bool Frame()
 {
     if (DeviceLost()) { g.quit = true; return false; }
-    // Wait for the previous frame first, then take the newest capture: the picture is as fresh as the GPU allows.
-    if (g.frame_done_value && g.fence->GetCompletedValue() < g.frame_done_value)
-    {
-        g.fence->SetEventOnCompletion(g.frame_done_value, g.fence_event);
-        WaitForSingleObject(g.fence_event, 2000);
-    }
 
     // Take the newest frame and drop older ones, so the picture is never behind. Every frame passed over
     // still counts towards the game's frame rate, which decides how many in-between frames fit.
@@ -1827,20 +1940,20 @@ static bool Frame()
 
     auto access = frame.Surface().as<::Windows::Graphics::DirectX::Direct3D11::IDirect3DDxgiInterfaceAccess>();
     winrt::com_ptr<ID3D11Texture2D> src;
-    access->GetInterface(IID_PPV_ARGS(src.put()));
+    CheckSync(access->GetInterface(IID_PPV_ARGS(src.put())), "capture_texture_interface");
     D3D11_BOX box = { ox, oy, 0, ox + cw, oy + ch, 1 };
     // Nothing waits on the CPU: D3D11 waits on the GPU until D3D12 has finished reading the previous picture, then
     // writes the new one and lets D3D12 go on.
-    if (g.copy_value > 0) g.ctx11->Wait(g.copy_fence11, g.copy_value);
+    if (g.copy_value > 0) CheckSync(g.ctx11->Wait(g.copy_fence11, g.copy_value), "capture_previous_reader_dependency");
     if (w == cw) g.ctx11->CopySubresourceRegion(g.color11, 0, 0, 0, 0, src.get(), 0, &box);
     else
     {
         g.ctx11->CopySubresourceRegion(g.cap11, 0, 0, 0, 0, src.get(), 0, &box);
         ScaleDown();
     }
-    g.ctx11->Signal(g.copy_fence11, ++g.copy_value);
+    CheckSync(g.ctx11->Signal(g.copy_fence11, NextFence(g.copy_value)), "capture_producer_signal");
     g.ctx11->Flush();
-    g.queue->Wait(g.copy_fence, g.copy_value);
+    CheckSync(g.queue->Wait(g.copy_fence, g.copy_value), "capture_to_D3D12_dependency");
     const bool measured = MeasureMotion();
 
     BeginList();
@@ -1948,7 +2061,7 @@ static bool Frame()
     TestDump(real, real_state, generated);   // its copies read the picture too: before D3D11 may write the next one
 #endif
     // The last read of the picture is queued: tell D3D11 when the GPU is past it, so it may write the next one.
-    g.queue->Signal(g.copy_fence, ++g.copy_value);
+    CheckSync(g.queue->Signal(g.copy_fence, NextFence(g.copy_value)), "capture_reader_signal");
     g.presented += generated + 1;
     return true;
 }
@@ -1966,7 +2079,7 @@ static BOOL CALLBACK FindByTitle(HWND w, LPARAM lp)
     return TRUE;
 }
 
-int wmain(int argc, wchar_t **argv)
+static int RunOverlay(int argc, wchar_t **argv)
 {
     // DLLs this process loads come from its own folder and System32 only, never the current folder or PATH: it can run
     // as administrator. (DLSS 5 Master removes any program file from that folder that is not the overlay's own.)
@@ -2021,7 +2134,7 @@ int wmain(int argc, wchar_t **argv)
     }
 
     if (!InitD3D12()) { Log("error: DirectX 12 could not start"); return 3; }
-    if (!InitCapture()) { Log("error: Windows cannot capture this window (exclusive fullscreen? use borderless)"); return 4; }
+    if (!InitCapture()) return 4; // InitCapture records the actual failure; do not replace it with a fullscreen guess.
     InitPasses();
 #ifdef OVERLAY_TESTS
     if (g.test_no_finish) g.finish = false;   // in-between frames as frame generation makes them, to compare
@@ -2045,6 +2158,7 @@ int wmain(int argc, wchar_t **argv)
     UINT frames = 0;
     ULONGLONG t0 = GetTickCount64();
     bool window_paused = false;          // the game left the front (or the overlay stepped aside) during these 5 seconds
+    overlay::sync::FrameFenceWait previous_frame;
     while (!g.quit && IsWindow(g.target))
     {
         MSG msg;
@@ -2057,6 +2171,8 @@ int wmain(int argc, wchar_t **argv)
             next_stop_check = GetTickCount64() + 250;
             if (GetFileAttributesW(g.stop_file.c_str()) != INVALID_FILE_ATTRIBUTES) { DeleteFileW(g.stop_file.c_str()); Log("stopped by DLSS 5 Master"); break; }
         }
+        if (g.quit) break;
+        if (!PreviousFrameReady(previous_frame)) { Sleep(1); continue; }
         static ULONGLONG next_fullscreen_check = 0;
         if (GetTickCount64() >= next_fullscreen_check) { next_fullscreen_check = GetTickCount64() + 1000; CheckExclusiveFullscreen(); }
         if (!TrackTarget()) { g.reset = true; window_paused = true; Sleep(16); continue; }   // the game is not in front: nothing to draw
@@ -2094,10 +2210,12 @@ int wmain(int argc, wchar_t **argv)
     // so past 3 seconds the helper simply ends.
     CloseHandle(CreateThread(nullptr, 0, [](void *) -> DWORD {
         Sleep(3000);
-        Log("closing took too long (stuck at: %s), ending", g.closing_step);
-        TerminateProcess(GetCurrentProcess(), 0);
+        Log("closing took too long (stuck at: %s), ending", g.closing_step.load(std::memory_order_relaxed));
+        TerminateProcess(GetCurrentProcess(), 7);
         return 0;
     }, nullptr, 0, nullptr));
+    g.closing_step = "previous frame";
+    RequireFence(g.fence, g.fence_event, g.frame_done_value, 2000, "shutdown_frame_completion");
     g.closing_step = "capture";
     if (g.session) g.session.Close();
     if (g.pool) g.pool.Close();
@@ -2135,4 +2253,21 @@ int wmain(int argc, wchar_t **argv)
     DestroyWindow(g.window);
     Log("closed");
     return 0;
+}
+
+int wmain(int argc, wchar_t** argv)
+{
+    try { return RunOverlay(argc, argv); }
+    catch (const SynchronizationFailure& failure) {
+        Log("terminal synchronization failure: %s; exit=6; no uncertain resources manually released", failure.operation);
+    }
+    catch (const std::exception& failure) {
+        Log("terminal helper exception: %s; exit=6; uncertain resources retained", failure.what());
+    }
+    catch (...) { Log("terminal unknown helper exception; exit=6; uncertain resources retained"); }
+    if (g.window) ShowWindow(g.window, SW_HIDE);
+    // Only this owned helper ends. ExitProcess would run injected DLL detach
+    // and could hang or invoke unproved cleanup. Diagnostics were flushed.
+    TerminateProcess(GetCurrentProcess(), 6);
+    ExitProcess(6); // Fallback only if own-process termination unexpectedly fails.
 }

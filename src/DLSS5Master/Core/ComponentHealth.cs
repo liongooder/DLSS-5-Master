@@ -48,7 +48,6 @@ public static class ComponentHealth
         return new[]
         {
             Group("runtime", "NVIDIA runtimes and Streamline", "Included runtime set", p => p.RelativePath.StartsWith("payload/runtime/")),
-            Group("nvidia-neural", "NVIDIA signed neural model", "310.9.16.0", p => p.RelativePath.StartsWith("payload/nvidia-neural/")),
             Group("reshade", "ReShade with add-on support", "6.8.0", p => p.RelativePath.StartsWith("payload/reshade/")),
             Group("renodx-dlss5", "RenoDX DLSS5 add-on", VersionOf("renodx-dlss5"), p => p.RelativePath.EndsWith("/renodx-dlss5.addon64")),
             Group("renodx-dlss", "RenoDX DLSS Tool (multipass)", VersionOf("renodx-dlss"), p => p.RelativePath.EndsWith("/renodx-dlss.addon64")),

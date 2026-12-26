@@ -3,7 +3,7 @@
   <ItemGroup>
     <Compile Include="../../src/DLSS5Master/Core/*.cs" LinkBase="Core" />
     <EmbeddedResource Include="../../installer/payload-manifest.csv" LogicalName="DLSS5Master.ComponentManifest" />
-    <Content Include="../../src/DLSS5Master/payload/gitc-uplift/GITC-Uplift-2.0.0.zip" Link="payload/gitc-uplift/GITC-Uplift-2.0.0.zip" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../src/DLSS5Master/payload/gitc-uplift/GITC-Uplift-2.1.0.zip" Link="payload/gitc-uplift/GITC-Uplift-2.1.0.zip" CopyToOutputDirectory="PreserveNewest" />
     <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="10.0.13" />
   </ItemGroup>
 </Project>

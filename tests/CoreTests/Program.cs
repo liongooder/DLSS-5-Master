@@ -722,8 +722,8 @@ ReinstallSettingsRaceTests.Run(Check);
         var independentLog = Path.Combine(bin3, "RenoDX-DLSS5-crash.log");
         File.WriteAllText(independentLog, "independent NR log");
         Check("MFG-only route supports managed updates", RouteProfiles.Allowed("mfgonly"));
-        Check("MFG-only rejects missing FG and unsupported API/bitness",
-            Installers.RoutesFor(RenderApi.DX12, 64, false, false).Single(r => r.Route == Route.MfgOnly).Unavailable is not null
+        Check("MFG-only accepts a game without its own FG and rejects an unsupported API or bitness",
+            Installers.RoutesFor(RenderApi.DX12, 64, false, false).Single(r => r.Route == Route.MfgOnly).Unavailable is null
             && Installers.RoutesFor(RenderApi.DX11, 64, true, true).Single(r => r.Route == Route.MfgOnly).Unavailable is not null
             && Installers.RoutesFor(RenderApi.DX12, 32, true, true).Single(r => r.Route == Route.MfgOnly).Unavailable is not null);
         await Installers.RestoreAsync(game3, exe3, logs.Add);
@@ -1202,7 +1202,7 @@ ReinstallSettingsRaceTests.Run(Check);
     Check("mfg ok", Installers.MfgUnavailable(RenderApi.DX12, 64, true) is null);
     Check("mfg 32", Installers.MfgUnavailable(RenderApi.DX12, 32, true) is not null);
     Check("mfg vulkan", Installers.MfgUnavailable(RenderApi.Vulkan, 64, true) is not null);
-    Check("mfg no fg", Installers.MfgUnavailable(RenderApi.DX12, 64, false)?.Contains("nvngx_dlssg.dll") == true);
+    Check("mfg without the game's own frame generation", Installers.MfgUnavailable(RenderApi.DX12, 64, false) is null);
     // Like a Dragon: Ishin! on DirectX 12: the Feeder saw the game's own DLSS loaded and switched itself off.
     Check("feeder note on DirectX 12 with the game's own DLSS", Installers.FeederStandsAside(RenderApi.DX12, true)?.Contains("Use Native") == true);
     Check("no feeder note on DirectX 11 or without DLSS", Installers.FeederStandsAside(RenderApi.DX11, true) is null && Installers.FeederStandsAside(RenderApi.DX12, false) is null);
@@ -1297,11 +1297,17 @@ ReinstallSettingsRaceTests.Run(Check);
     Check("routekey", Installers.RouteKey(Route.Feeder) == "feeder" && Installers.RouteKey(Route.OptiScaler) == "optiscaler");
     Check("apikey", Installers.ApiKey(RenderApi.DX12) == "dxgi" && Installers.ApiKey(RenderApi.DX11) == "dxgi" && Installers.ApiKey(RenderApi.Unknown) == "unknown" && Installers.ApiKey(RenderApi.OpenGL) == "opengl");
     Check("menukeys", Installers.MenuKeys.Length == 21 && Installers.MenuKeys[0] == ("Insert", "0x2D") && Installers.MenuKeys[17] == ("F12", "0x7B") && Installers.MenuKeys[^1] == ("Scroll Lock", "0x91"));
-    Check("opti builds", Components.OptiBuilds.Length == 2 && Components.OptiBuilds[0].Id == "0.9.96-shyvortex" && Components.OptiBuilds.All(b => b.Url is not null && b.Sha256 is { Length: 64 }));
-    Check("opti 0.9.96 whole backend", Components.OptiBuilds.Single(b => b.Id == "0.9.96-shyvortex") is { WholeBackend: true, NeuralRendering: true, Forwarded: false, Sha256.Length: 64 });
-    Check("opti compatible bundled and downloaded build IDs resolve to 0.9.96",
-        new[] { "0.9.90-shyvortex", "0.9.91", "0.9.91-shyvortex", "0.9.95", "0.9.95-shyvortex", "0.9.96" }
-            .All(id => Components.CurrentOptiBuildId(id) == "0.9.96-shyvortex")
+    Check("NVIDIA signed model is an optional download, never part of the bundle",
+        !Components.NvidiaNeuralRuntimePath.StartsWith(AppContext.BaseDirectory, StringComparison.OrdinalIgnoreCase)
+        && Components.NvidiaNeuralRuntimePath.StartsWith(AppPaths.Components, StringComparison.OrdinalIgnoreCase)
+        && !Components.NvidiaModelDownloaded
+        && new Components(new AppSettings { NeuralModel = NeuralModelChoice.Nvidia }).NeuralModelStatus.Contains("not downloaded")
+        && ComponentHealth.Groups.All(g => g.Files.All(p => !p.RelativePath.Contains("nvidia-neural"))));
+    Check("opti builds", Components.OptiBuilds.Length == 2 && Components.OptiBuilds[0].Id == "0.10.17-shyvortex" && Components.OptiBuilds.All(b => b.Url is not null && b.Sha256 is { Length: 64 }));
+    Check("opti 0.10.17 whole backend", Components.OptiBuilds.Single(b => b.Id == "0.10.17-shyvortex") is { WholeBackend: true, NeuralRendering: true, Forwarded: false, Sha256.Length: 64 });
+    Check("opti compatible bundled and downloaded build IDs resolve to 0.10.17",
+        new[] { "0.9.90-shyvortex", "0.9.91", "0.9.91-shyvortex", "0.9.95", "0.9.95-shyvortex", "0.9.96", "0.9.96-shyvortex", "0.10.17" }
+            .All(id => Components.CurrentOptiBuildId(id) == "0.10.17-shyvortex")
         && Components.CurrentOptiBuildId("0.8.3-rtx40-mfg") == "0.8.3-rtx40-mfg");
 
     // Feeder helpers
@@ -1312,6 +1318,12 @@ ReinstallSettingsRaceTests.Run(Check);
         == "vort_MotionEffects@vort_Motion.fx,DLSS5_Feed@DLSS5_Feed.fx,SMAA@SMAA.fx");
     var cfg = Installers.BuildFeedCfg("# mine\nMODE = 3\ncustom=7\n");
     Check("feed cfg", cfg.StartsWith("# mine\r\nmode=3\r\ncustom=7\r\nenabled=1\r\nhdr=-1\r\n") && cfg.EndsWith("async_home=1\r\n") && !cfg.Contains("mode=2"), Show(cfg));
+    var migrated = Installers.BuildFeedCfg("panel_key=0\nlive_panel_key=119\n");
+    Check("Feeder keeps a shortcut from the retired panel", Ini.Get(migrated, "", "panel_key") == "119"
+        && Ini.Get(migrated, "", "live_panel_key") is null, Show(migrated));
+    var kept = Installers.BuildFeedCfg("panel_key=120\nlive_panel_key=119\n");
+    Check("Feeder keeps an existing custom shortcut ahead of a legacy key", Ini.Get(kept, "", "panel_key") == "120"
+        && Ini.Get(kept, "", "live_panel_key") is null, Show(kept));
 }
 
 // ====================================================================== ReShade setup extraction (synthetic)

@@ -91,7 +91,6 @@ public sealed class AppSettings
     public string NrFolder { get; set; } = "";
     /// <summary>A locally imported Feeder release. Empty = use the normal update and included component selection.</summary>
     public string FeederFolder { get; set; } = "";
-    public bool FeederLiveControls { get; set; } = true;
     public string OptiScalerMenuKey { get; set; } = "0x2D";
     public bool ShowCommunity { get; set; } = true;
     /// <summary>Overlay: neural style 0 Default, 1 Natural, 2 Cinematic.</summary>

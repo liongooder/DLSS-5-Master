@@ -174,6 +174,7 @@ public static class FeederZipImport
                     ?? throw new InstallException("The included Feeder dependencies are unavailable. Repair DLSS5 Feeder in Settings.");
         foreach (var pin in group.Files)
         {
+            if (!pin.RelativePath.StartsWith(PayloadPrefix, StringComparison.Ordinal)) continue;
             var relative = pin.RelativePath[PayloadPrefix.Length..];
             if ((!relative.StartsWith("reshade-shaders/", StringComparison.Ordinal) &&
                  !relative.StartsWith("licenses/", StringComparison.Ordinal)) || relative == ShaderPath) continue;

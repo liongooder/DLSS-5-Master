@@ -63,6 +63,13 @@ Source: "..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreve
 Source: "licenses\*"; DestDir: "{app}\licenses"; Excludes: "NeuralMaster-*.txt"; Flags: ignoreversion
 
 [InstallDelete]
+; Earlier versions of the bundled archives have other names and would stay behind.
+Type: files; Name: "{app}\payload\optiscaler\OptiScaler-*.zip"
+Type: files; Name: "{app}\payload\gitc-uplift\GITC-Uplift-*.zip"
+Type: filesandordirs; Name: "{app}\payload\feeder-custom"
+Type: files; Name: "{app}\payload\nvidia-neural\nvngx_dlssnr.dll"
+Type: dirifempty; Name: "{app}\payload\nvidia-neural"
+Type: files; Name: "{app}\payload\feeder\controls\dlss5-feed-controls.addon64"
 Type: files; Name: "{app}\payload\feeder\detroit\dlss5-feed-detroit.addon64"
 Type: files; Name: "{app}\payload\feeder\detroit\dlss5-feed-detroit-host64.exe"
 Type: files; Name: "{app}\payload\feeder\detroit\dlss5-feed-controls.addon64"
